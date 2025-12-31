@@ -1,98 +1,163 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Loan Allocation Challenge - Technical Considerations
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+## Overview
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+This document outlines the design decisions, known issues, and future improvements for the Loan Allocation system built with NestJS. The system matches investors with loans based on individual investor criteria and available capital.
 
-## Description
+---
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Architecture
 
-## Project setup
+The application follows a modular NestJS architecture:
 
-```bash
-$ npm install
+```
+src/
+├── app.module.ts          # Root module
+├── loans/
+│   ├── loans.module.ts
+│   ├── loans.service.ts   # Loan storage and filtering logic
+│   ├── loans.interface.ts # Type definitions
+│   └── loans.controller.ts
+└── investors/
+    ├── investors.module.ts
+    ├── investors.service.ts   # Investor storage and loan matching
+    ├── investors.interface.ts # Type definitions
+    └── investors.controller.ts
 ```
 
-## Compile and run the project
+**API Endpoint:**
 
-```bash
-# development
-$ npm run start
+- `GET /investors/:id` - Returns available loans for a specific investor
 
-# watch mode
-$ npm run start:dev
+---
 
-# production mode
-$ npm run start:prod
+## Current Implementation
+
+### Investor Matching Rules (as implemented)
+
+| Investor | Rule Description                    |
+| -------- | ----------------------------------- |
+| Bob      | Only property loans                 |
+| Anna     | Property OR retail loans            |
+| Jeff     | Only "A" risk band loans            |
+| Dave     | Maximum 30% property loans          |
+| Albert   | High-grade (≥B) property loans only |
+
+### Loan Filtering Strategy
+
+1. **Category/Risk Filtering**: Loans are first filtered based on investor-specific criteria
+2. **Budget Constraint**: Filtered loans are sorted by amount (descending) and allocated until the investor's budget is exhausted
+
+---
+
+## Known Issues & Bugs
+
+### 1. Bug in Albert's Risk Band Check
+
+**Location:** `loans.service.ts`, Albert's case
+
+**Issue:** The `in` operator is used incorrectly to check array membership.
+
+```typescript
+// Current (INCORRECT)
+if (value.riskBand in ['A+', 'A', 'B'] && value.category === 'property')
+
+// The 'in' operator checks for property keys, not values
+// This checks if riskBand is '0', '1', '2', or 'length' - not the actual values
 ```
 
-## Run tests
+**Fix:**
 
-```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+```typescript
+if (['A+', 'A', 'B'].includes(value.riskBand) && value.category === 'property')
 ```
 
-## Deployment
+---
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+### 2. Bug in Dave's Property Loan Allocation
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+**Location:** `loans.service.ts`, Dave's case
 
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+**Issue:** The `tempPropertyLoans` array is pushed into `availableLoans` inside the loop, causing duplicate entries.
+
+```typescript
+// Current (INCORRECT)
+for (const [key, value] of this.loans.entries()) {
+  if (
+    value.category === 'property' &&
+    tempPropertyLoans.length < propertyLoansCount * 0.3
+  ) {
+    tempPropertyLoans.push(value);
+  } else {
+    availableLoans.push(value);
+  }
+  availableLoans.push(...tempPropertyLoans); // ← Inside loop - adds duplicates!
+}
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+**Fix:**
 
-## Resources
+```typescript
+for (const [key, value] of this.loans.entries()) {
+  if (
+    value.category === 'property' &&
+    tempPropertyLoans.length < propertyLoansCount * 0.3
+  ) {
+    tempPropertyLoans.push(value);
+  } else {
+    availableLoans.push(value);
+  }
+}
+availableLoans.push(...tempPropertyLoans); // ← Move outside loop
+```
 
-Check out a few resources that may come in handy when working with NestJS:
+---
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+### 3. Sorted Loans
 
-## Support
+**Location:** `loans.service.ts`, `filterByAmountOfMoney()`
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+**Issue:** The sorting should be ascending and not descending. With the current implementation, I'm potentially missing smaller loans
 
-## Stay in touch
+```typescript
+// Current implementation
+const sortedLoans = loans.sort((a, b) => b.amount - a.amount);
+```
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+**Improvement:** Continue checking remaining loans instead of breaking:
 
-## License
+```typescript
+for (let i = 0; i < sortedLoans.length; i++) {
+  if (sortedLoans[i].amount <= availableAmount) {
+    availableLoans.push(sortedLoans[i]);
+    availableAmount -= sortedLoans[i].amount;
+  }
+  // Continue to next loan instead of breaking
+}
+```
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+---
+
+## Design Considerations & Trade-offs
+
+### Current Approach: Switch-Case by Investor Name
+
+**Pros:**
+
+- Simple to understand and implement quickly
+- Direct mapping from requirements to code
+
+**Cons:**
+
+- Not scalable - adding new investors requires modifying the service
+- Violates Open/Closed Principle
+- Hardcoded business logic
+- Difficult to test individual rules in isolation
+
+### Recommended Improvement: Strategy/Rule-Based Pattern
+
+A more extensible approach would use filter rules.
+
+## Testing Gaps
+
+Due to time constraints, unit tests were not implemented. Ideally, the Investors and Loans modules would include unit test coverage.
